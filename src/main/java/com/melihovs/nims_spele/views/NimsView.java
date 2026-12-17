@@ -16,165 +16,133 @@ import com.vaadin.flow.component.select.Select;
 import com.vaadin.flow.component.textfield.IntegerField;
 import com.vaadin.flow.router.PageTitle;
 import com.vaadin.flow.router.Route;
+import com.vaadin.flow.shared.Registration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
 
-@Route(value = "")
+/**
+ * Game UI. One instance per browser tab, so the game state kept here is per user.
+ * Each turn shows a row with one button per possible next position.
+ */
+@Route(value = "/")
 @PageTitle("Nims Spele")
 public class NimsView extends VerticalLayout {
 
-    Logger logger = LoggerFactory.getLogger(NimsView.class);
+    private static final Logger logger = LoggerFactory.getLogger(NimsView.class);
+
+    private static final int MIN_MATCHES = 6;
+    private static final int MAX_MATCHES = 30;
+    private static final String HUMAN_FIRST = "Sākšu pirmais";
+    private static final String HUMAN_SECOND = "Sākšu otrais";
 
     private final NimsViewController controller;
-    private IntegerField input = new IntegerField();
-    private Button start = new Button();
-    private Button restart = new Button("Restart");
-    private Select<String> selector = new Select<>();
-    private GraphNode current;
-    private Map<Button, GraphNode> but_node = new HashMap<>();
-    private Map<GraphNode, Button> node_but = new HashMap<>();
-    private Enum<Level> gameLeader;
+    private final IntegerField input = new IntegerField();
+    private final Button start = new Button("Start");
+    private final Button restart = new Button("Restart");
+    private final Select<String> selector = new Select<>();
 
     public NimsView(NimsViewController controller) {
-        setAlignItems(Alignment.CENTER);
         this.controller = controller;
+        setAlignItems(Alignment.CENTER);
         generateLayout();
     }
 
-
     private void generateLayout() {
-        HorizontalLayout vl = new HorizontalLayout();
-        HorizontalLayout vl2 = new HorizontalLayout();
-
-        H1 naming = new H1("NIMS SPĒLE");
-
-        //input matches button
-        input.setMin(6);
-        input.setMax(14);
+        input.setMin(MIN_MATCHES);
+        input.setMax(MAX_MATCHES);
         input.setValue(7);
         input.setStepButtonsVisible(true);
-        input.setHelperText("No 6 līdz 14");
+        input.setHelperText("No " + MIN_MATCHES + " līdz " + MAX_MATCHES);
 
-        //start button
-        start.setText("Start");
-        start.addClickListener(e -> {
-           startGame();
-        });
+        start.addClickListener(e -> startGame());
+        restart.addClickListener(e -> UI.getCurrent().getPage().reload());
 
-        //restart
-        restart.addClickListener(e -> {
-            UI.getCurrent().getPage().reload();
-        });
-
-        //selector
         selector.setEmptySelectionAllowed(false);
         selector.setLabel("Izvēlēties, kurš spēlēs pirmais");
-        selector.setItems(Arrays.asList("Sakšu pirmais","Sakšu otrais"));
-        selector.setValue("Sakšu pirmais");
+        selector.setItems(HUMAN_FIRST, HUMAN_SECOND);
+        selector.setValue(HUMAN_FIRST);
 
-        //add to Vertical Layout
-        vl.add(input, start, restart);
-        vl2.add(selector);
-
-        add(naming, vl, vl2);
+        add(new H1("NIMS SPĒLE"),
+                new HorizontalLayout(input, start, restart),
+                new HorizontalLayout(selector));
     }
 
     private void startGame() {
-        String starter = selector.getValue();
-        Enum<Level> level = starter.equalsIgnoreCase("Sakšu pirmais") ? Level.MIN : Level.MAX;
-
-        if (input.getValue() > 14 || input.getValue() < 6) {
-            Notification.show("Ievadiet skaitļi no 6 līdz 14", 3000, Notification.Position.TOP_START)
+        Integer matches = input.getValue();
+        if (matches == null || matches < MIN_MATCHES || matches > MAX_MATCHES) {
+            Notification.show("Ievadiet skaitli no " + MIN_MATCHES + " līdz " + MAX_MATCHES,
+                            3000, Notification.Position.TOP_START)
                     .addThemeVariants(NotificationVariant.LUMO_ERROR);
             return;
         }
-        controller.setParameters(input.getValue(), level);
-        controller.generateGraph();
-        GraphNode root = controller.getRoot();
+        Level firstPlayer = HUMAN_FIRST.equals(selector.getValue()) ? Level.MIN : Level.MAX;
 
-        //layout
-        HorizontalLayout hl = new HorizontalLayout();
-        hl.setAlignItems(Alignment.CENTER);
-        hl.setSpacing(true);
-        Button origin = new Button(root.getPile().toString());
-        hl.add(origin);
-        add(hl);
-
-        gameLeader = root.getLevel();
-        generateLineWithButton((ArrayList<GraphNode>) root.getChildren());
+        GraphNode root = controller.newGame(matches, firstPlayer);
         start.setEnabled(false);
+        input.setEnabled(false);
+        selector.setEnabled(false);
+        logger.info("Game started: {} matches, {} moves first", matches, firstPlayer);
 
-        logger.info("GAME STARTED");
+        add(new Button(root.getPiles().toString()));
+        showTurn(root);
     }
 
-    private void generateLineWithButton(ArrayList<GraphNode> list) {
-        HorizontalLayout hl = new HorizontalLayout();
-        hl.setAlignItems(Alignment.CENTER);
-        hl.setSpacing(true);
-        for (GraphNode node: list) {
-            String values = node.getPile().toString();
-            hl.add(addClickListener(new Button(values), node));
+    /** Renders the choices for {@code position}; plays automatically if it is the computer's turn. */
+    private void showTurn(GraphNode position) {
+        if (position.isTerminal()) {
+            endGame(position);
+            return;
         }
-        add(new Text(gameLeader.equals(Level.MAX) ? "DATORA GĀJIENS" : "JŪSU GĀJIENS"));
-        add(hl);
-        if (gameLeader == Level.MAX) {
-            boolean generated = false;
-            for (int i = 0; i < list.size(); i++) {
-                if (list.get(i).getGrade() == 1) {
-                    node_but.get(list.get(i)).addThemeVariants(ButtonVariant.LUMO_CONTRAST);
-                    gameLeader = list.get(i).getLevel();
-                    node_but.get(list.get(i)).click();
-                    generated = true;
-                }
+
+        boolean computerTurn = position.getLevel() == Level.MAX;
+        add(new Text(computerTurn ? "DATORA GĀJIENS" : "JŪSU GĀJIENS"));
+
+        HorizontalLayout row = new HorizontalLayout();
+        row.setAlignItems(Alignment.CENTER);
+        row.setJustifyContentMode(JustifyContentMode.CENTER);
+        row.getStyle().set("flex-wrap", "wrap"); // larger games can have many moves per turn
+        List<Button> buttons = new ArrayList<>();
+        List<Registration> listeners = new ArrayList<>();
+        Button computerChoice = null;
+        GraphNode computerMove = computerTurn ? controller.computerMove(position) : null;
+
+        for (GraphNode next : position.getChildren()) {
+            Button button = new Button(next.getPiles().toString());
+            buttons.add(button);
+            row.add(button);
+            if (next == computerMove) {
+                computerChoice = button;
+            } else if (!computerTurn) {
+                listeners.add(button.addClickListener(e -> choose(next, button, buttons, listeners)));
             }
-            if (!generated) {
-                node_but.get(list.get(0)).addThemeVariants(ButtonVariant.LUMO_CONTRAST);
-                gameLeader = list.get(0).getLevel();
-                node_but.get(list.get(0)).click();
-            }
+        }
+        add(row);
+
+        if (computerTurn) {
+            computerChoice.addThemeVariants(ButtonVariant.LUMO_CONTRAST);
+            choose(computerMove, computerChoice, buttons, listeners);
         }
     }
 
-    private void endGame(GraphNode node) {
-        Notification not = new Notification();
-        if (node.getLevel() == Level.MAX) {
-            not.setText("Jūs uzvārējāt!");
-            not.setDuration(5000);
-            not.setPosition(Notification.Position.MIDDLE);
-            not.addThemeVariants(NotificationVariant.LUMO_SUCCESS);
-        } else {
-            not.setText("Dators uzvārēja!");
-            not.setDuration(5000);
-            not.setPosition(Notification.Position.MIDDLE);
-            not.addThemeVariants(NotificationVariant.LUMO_ERROR);
-        }
-        not.open();
+    /** Locks the row (the move is final), highlights the chosen position and continues the game. */
+    private void choose(GraphNode next, Button chosen, List<Button> rowButtons, List<Registration> listeners) {
+        listeners.forEach(Registration::remove);
+        rowButtons.forEach(b -> b.setEnabled(false));
+        chosen.setEnabled(true);
+        chosen.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+        showTurn(next);
     }
 
-
-    private Button addClickListener(Button button, GraphNode node) {
-        but_node.put(button, node);
-        node_but.put(node, button);
-        button.addClickListener(e -> {
-            current = but_node.get(button);
-            button.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
-            gameLeader = current.getLevel();
-            but_node.remove(button);
-            for (Map.Entry<Button, GraphNode> entry: but_node.entrySet()) {
-                entry.getKey().setEnabled(false);
-            }
-            but_node.clear();
-            node_but.clear();
-            ArrayList<GraphNode> children = (ArrayList<GraphNode>) current.getChildren();
-            if (children.size() == 0) {
-                endGame(current);
-            } else {
-                generateLineWithButton(children);
-            }
-        });
-        return button;
+    /** The player to move in a terminal position has no move and loses. */
+    private void endGame(GraphNode position) {
+        boolean humanWon = position.getLevel() == Level.MAX;
+        Notification notification = new Notification(
+                humanWon ? "Jūs uzvarējāt!" : "Dators uzvarēja!", 5000, Notification.Position.MIDDLE);
+        notification.addThemeVariants(humanWon ? NotificationVariant.LUMO_SUCCESS : NotificationVariant.LUMO_ERROR);
+        notification.open();
+        logger.info("Game over: {} won", humanWon ? "human" : "computer");
     }
-
 }

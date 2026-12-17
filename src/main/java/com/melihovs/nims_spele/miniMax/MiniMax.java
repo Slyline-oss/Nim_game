@@ -4,85 +4,48 @@ import com.melihovs.nims_spele.services.GraphNode;
 import com.melihovs.nims_spele.services.Level;
 import org.springframework.stereotype.Service;
 
-import java.util.*;
+import java.util.Comparator;
 
+/**
+ * Minimax over the game graph.
+ *
+ *  - Terminal node: the player to move has no move and loses.
+ *      MAX (computer) to move -> HUMAN_WINS (-1)
+ *      MIN (human)    to move -> COMPUTER_WINS (+1)
+ *  - MAX node: maximum of its children's grades.
+ *  - MIN node: minimum of its children's grades.
+ *
+ * The graph is a DAG with shared nodes, so evaluation is memoized:
+ * each node is graded once (depth-first, post-order).
+ * Recursion depth is at most the number of matches, so it cannot overflow.
+ *
+ * Stateless: safe to share between users.
+ */
 @Service
 public class MiniMax {
 
-    private GraphNode root;
+    public void evaluate(GraphNode node) {
+        if (node.isEvaluated()) return;
 
-    public MiniMax() {
-
-    }
-
-    public GraphNode evaluateNodes() {
-        GraphNode root = this.root;
-
-        List<List<GraphNode>> levels = traverseGraphByLevels(root);
-        int n = levels.size();
-
-        for (int i = n - 1; i >=0; i--) {
-            ArrayList<GraphNode> list  = (ArrayList<GraphNode>) levels.get(i);
-            for (int j = 0; j < list.size(); j++) {
-                GraphNode curr = list.get(j);
-                if (curr.getChildren().size() == 0) continue;
-                if (curr.getChildren().size() == 1) {
-                    GraphNode child = curr.getChildren().get(0);
-                    curr.setGrade(child.getGrade());
-                }
-                if (curr.getChildren().size() > 1) {
-                    Enum<Level> levelEnum = curr.getLevel();
-                    ArrayList<GraphNode> children = (ArrayList<GraphNode>) curr.getChildren();
-                    if (levelEnum.equals(Level.MAX)) {
-                        int max = -2;
-                        for (GraphNode child : children) {
-                            if (child.getGrade() > max) max = child.getGrade();
-                        }
-                        curr.setGrade(max);
-                    } else {
-                        int min = 2;
-                        for (GraphNode child : children) {
-                            if (child.getGrade() < min) min = child.getGrade();
-                        }
-                        curr.setGrade(min);
-                    }
-                }
-            }
+        if (node.isTerminal()) {
+            node.setGrade(node.getLevel() == Level.MAX ? GraphNode.HUMAN_WINS : GraphNode.COMPUTER_WINS);
+            return;
         }
-        return root;
-    }
 
-    private List<List<GraphNode>> traverseGraphByLevels(GraphNode root) {
-        List<List<GraphNode>> levels = new ArrayList<>();
-
-        Queue<GraphNode> queue = new LinkedList<>();
-        queue.add(root);
-
-        int level = 0;
-        while (!queue.isEmpty()) {
-            levels.add(new ArrayList<>());
-
-            int level_length = queue.size();
-            Set<GraphNode> set = new HashSet<>();
-            for (int i = 0; i < level_length; ++i) {
-                GraphNode node = queue.poll();
-                levels.get(level).add(node);
-                if (node != null) {
-                    set.addAll(node.getChildren());
-                }
-            }
-            queue.addAll(set);
-            set.clear();
-            level++;
+        boolean maximizing = node.getLevel() == Level.MAX;
+        int best = maximizing ? Integer.MIN_VALUE : Integer.MAX_VALUE;
+        for (GraphNode child : node.getChildren()) {
+            evaluate(child);
+            best = maximizing ? Math.max(best, child.getGrade()) : Math.min(best, child.getGrade());
         }
-        return levels;
+        node.setGrade(best);
     }
 
-    public GraphNode getRoot() {
-        return root;
-    }
-
-    public void setRoot(GraphNode root) {
-        this.root = root;
+    /** The move the computer plays from {@code node}: the child with the highest grade. */
+    public GraphNode bestMove(GraphNode node) {
+        if (node.isTerminal()) throw new IllegalArgumentException("No moves from terminal node " + node);
+        return node.getChildren().stream()
+                .max(Comparator.comparingInt(GraphNode::getGrade))
+                .orElseThrow();
     }
 }
